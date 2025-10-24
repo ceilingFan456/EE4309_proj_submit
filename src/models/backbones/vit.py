@@ -167,12 +167,32 @@ class Attention(nn.Module):
         # 5. Apply softmax to get attention weights
         # 6. Apply attention to values: Attention @ V
         # 7. Reshape and apply output projection
-        raise NotImplementedError("Attention.forward() not implemented")
+        # raise NotImplementedError("Attention.forward() not implemented")
         # ==========================================================
 
         ## ======== My Answer =============
+        # step 1
+        B, H, W, C = x.shape
+        N = H * W
 
+        # step 2
+        qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, C // self.num_heads).permute(2, 0, 3, 1, 4)
+        q, k, v = qkv[0], qkv[1], qkv[2]  # each has shape (B, num_heads, N, head_dim)
 
+        # step 3
+        attn = (q @ k.transpose(-2, -1)) * self.scale  # (B, num_heads, N, N)
+
+        # step 4
+        attn = add_decomposed_rel_pos(attn, q, self.rel_pos_h, self.rel_pos_w, (H, W), (H, W))
+
+        # step 5 
+        attn = attn.softmax(dim=-1)
+
+        # step 6, 7
+        out = (attn @ v).transpose(1, 2).reshape(B, H, W, C)
+        out = self.proj(out)
+
+        return out
 
 
 def window_partition(x: torch.Tensor, window_size: int) -> Tuple[torch.Tensor, Tuple[int, int]]:
