@@ -98,8 +98,28 @@ def build_faster_rcnn(
     #    - config parameters for detection thresholds
     # 4. Replace the box predictor head for the correct number of classes
     # 5. Return the assembled model
-    raise NotImplementedError("build_faster_rcnn() not implemented")
+    # raise NotImplementedError("build_faster_rcnn() not implemented")
     # =========================================================
+
+    # ========== My Answer =============
+    # step 1
+    cfg = config or DetectorConfig()
+
+    # anchors per spatial location (sizes × ratios)
+    num_anchors_per_loc = anchor_generator.num_anchors_per_location()[0]
+    rpn_head = rpn_head_factory(num_anchors_per_loc)
+
+    model = FasterRCNN(
+        backbone=backbone.body,
+        num_classes=num_classes,          
+        rpn_anchor_generator=anchor_generator,
+        rpn_head=rpn_head,
+        box_roi_pool=roi_pool,           
+        **cfg.to_kwargs(),
+    )
+
+    return model
+     # ===========================
 
 
 def make_standard_rpn_head(in_channels: int) -> Callable[[int], nn.Module]:

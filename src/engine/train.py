@@ -127,8 +127,28 @@ def main():
             # 3. Sum all losses from the loss dictionary
             # 4. Backward pass: scale losses, compute gradients, step optimizer
             # 5. Update scaler for mixed precision training
-            raise NotImplementedError("Training step not implemented")
+            # raise NotImplementedError("Training step not implemented")
             # ==================================================
+
+            # ========== My Answer =============
+            images  = [img.to(device, non_blocking=True) for img in images]
+            targets = [{k: v.to(device, non_blocking=True) for k, v in t.items()} for t in targets]
+
+            optim.zero_grad(set_to_none=True)
+
+            with autocast(enabled=use_amp):
+                loss_dict = model(images, targets)          # dict of losses
+                losses = sum(loss for loss in loss_dict.values())
+
+            ## to be consitent with the amp setting earlier.
+            if use_amp:
+                scaler.scale(losses).backward()
+                scaler.step(optim)
+                scaler.update()
+            else:
+                losses.backward()
+                optim.step()
+            # ==================================
 
             loss_sum += losses.item()
             pbar.set_postfix(loss=f"{losses.item():.3f}")
@@ -148,7 +168,46 @@ def main():
         # 4. Compute final mAP and extract the "map" value
         # Handle exceptions gracefully and set map50 = -1.0 if evaluation fails
         try:
-            raise NotImplementedError("mAP evaluation not implemented")
+            # raise NotImplementedError("mAP evaluation not implemented")
+            
+            # ========== My Answer =============
+            # step 1
+            from torchmetrics.detection.mean_ap import MeanAveragePrecision
+            metric = MeanAveragePrecision(iou_type="bbox") 
+
+            # step 2
+            model.eval()
+            with torch.no_grad():
+                # step 3
+                for images, targets in val_loader:
+                    images = [img.to(device, non_blocking=True) for img in images]
+                    outputs = model(images)  # list[dict]: boxes, labels, scores
+
+                    ## TorchMetrics expects lists of dicts on CPU
+                    preds = []
+                    for o in outputs:
+                        preds.append({
+                            "boxes":  o["boxes"].detach().cpu(),
+                            "scores": o["scores"].detach().cpu(),
+                            "labels": o["labels"].detach().cpu(),
+                        })
+
+                    ## do the same for taergets
+                    # gts = []
+                    # for t in targets:
+                    #     gts.append({
+                    #         "boxes":  t["boxes"].detach().cpu(),
+                    #         "labels": t["labels"].detach().cpu(),
+                    #     })
+
+                    # metric.update(preds, gts)
+                    metric.update(preds, targets)
+
+            # step 4
+            res = metric.compute() 
+            map50 = float(res.get("map_50", float("nan")))
+            # ==================================
+
         except Exception as e:
             print("Eval skipped due to:", e)
             map50 = -1.0

@@ -79,8 +79,18 @@ class PatchEmbed(nn.Module):
         # 1. Use self.proj (conv2d) to project patches to embedding dimension
         # 2. Permute from (B, C, H, W) to (B, H, W, C) format for transformer
         # This is the crucial first step of ViT that converts images to tokens
-        raise NotImplementedError("PatchEmbed.forward() not implemented")
+        # raise NotImplementedError("PatchEmbed.forward() not implemented")
         # ===================================================
+
+        ## ========= My Answer =============
+
+        # step 1
+        x = self.proj(x)
+
+        # step 2
+        x = x.flatten(2).transpose(1, 2) # (B, C, H, W) -> (B, H*W, C)
+        
+        return x
 
 
 def get_rel_pos(q_size, k_size, rel_pos):
@@ -157,8 +167,32 @@ class Attention(nn.Module):
         # 5. Apply softmax to get attention weights
         # 6. Apply attention to values: Attention @ V
         # 7. Reshape and apply output projection
-        raise NotImplementedError("Attention.forward() not implemented")
+        # raise NotImplementedError("Attention.forward() not implemented")
         # ==========================================================
+
+        ## ======== My Answer =============
+        # step 1
+        B, H, W, C = x.shape
+        N = H * W
+
+        # step 2
+        qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, C // self.num_heads).permute(2, 0, 3, 1, 4)
+        q, k, v = qkv[0], qkv[1], qkv[2]  # each has shape (B, num_heads, N, head_dim)
+
+        # step 3
+        attn = (q @ k.transpose(-2, -1)) * self.scale  # (B, num_heads, N, N)
+
+        # step 4
+        attn = add_decomposed_rel_pos(attn, q, self.rel_pos_h, self.rel_pos_w, (H, W), (H, W))
+
+        # step 5 
+        attn = attn.softmax(dim=-1)
+
+        # step 6, 7
+        out = (attn @ v).transpose(1, 2).reshape(B, H, W, C)
+        out = self.proj(out)
+
+        return out
 
 
 def window_partition(x: torch.Tensor, window_size: int) -> Tuple[torch.Tensor, Tuple[int, int]]:
@@ -229,9 +263,36 @@ class Block(nn.Module):
         # 4. Apply second layer norm and MLP
         # 5. Add second skip connection with dropout path
         # Remember to handle window partitioning when window_size > 0
-        raise NotImplementedError("Block.forward() not implemented")
+        # raise NotImplementedError("Block.forward() not implemented")
         # ==========================================================
 
+        ## ======== My Answer =============
+        # step 1
+        shortcut = x
+        x = self.norm1(x)
+        B, H, W, C = x.shape
+        N = H * W
+
+        # step 2
+        if self.window_size > 0:
+            x_windows, pad_hw = window_partition(x, self.window_size)  # (num_windows*B, window_size, window_size, C)
+            attn_windows = self.attn(x_windows)  # (num_windows*B, window_size, window_size, C)
+            x = window_unpartition(attn_windows, self.window_size, pad_hw, (H, W))  # (B, H, W, C)
+
+        else:
+            x = self.attn(x)
+
+        # step 3
+        x = shortcut + self.drop_path(x)
+
+        # step 4
+        shortcut = x
+        x = self.norm2(x)
+        x = self.mlp(x)
+
+        # step 5
+        x = shortcut + self.drop_path(x)
+        return x
 
 def get_abs_pos(abs_pos: torch.Tensor, hw: Tuple[int, int], has_cls_token: bool = False) -> torch.Tensor:
     """Resize absolute positional embeddings to match input resolution."""
@@ -243,9 +304,28 @@ def get_abs_pos(abs_pos: torch.Tensor, hw: Tuple[int, int], has_cls_token: bool 
     # 4. If size mismatch, use F.interpolate to resize embeddings
     # 5. Return reshaped positional embeddings in (1, H, W, C) format
     # This allows ViT to handle different input sizes than pretraining
-    raise NotImplementedError("get_abs_pos() not implemented")
+    # raise NotImplementedError("get_abs_pos() not implemented")
     # ==============================================================
 
+    ## ========= My Answer =============
+    # step 1
+    H, W = hw
+    C = abs_pos.shape[1]
+
+    # step 2
+    if has_cls_token:
+        abs_pos = abs_pos[1:, :]
+
+    # step 3
+    orig_H = int(abs_pos.shape[1] ** 0.5)
+    orig_W = orig_H
+
+    # step 4
+    if orig_H != H or orig_W != W:
+        abs_pos = F.interpolate(abs_pos.unsqueeze(0), size=(H, W), mode="bilinear", align_corners=False).squeeze(0)
+
+    # step 5
+    return abs_pos.unsqueeze(0)
 
 class ViT(nn.Module):
     """Vision Transformer backbone used in ViTDet."""
@@ -332,8 +412,29 @@ class ViT(nn.Module):
         # 3. Pass through all transformer blocks sequentially
         # 4. Return output in the expected format (permute to BCHW)
         # Note: Output should be a dict with the feature name as key
-        raise NotImplementedError("ViT.forward() not implemented")
+        # raise NotImplementedError("ViT.forward() not implemented")
         # ========================================================
+
+        ## ========= My Answer =============
+        # step 1
+        x = self.patch_embed(x)  # (B, N, C)
+        B, N, C = x.shape
+        H = W = int(N**0.5)
+
+        # step 2
+        pos_embed = get_abs_pos(self.pos_embed, (H, W), has_cls_token=False)
+        x = x + pos_embed  # (B, N, C)  
+        x = x.view(B, H, W, C)
+
+        # step 3
+        for block in self.blocks:
+            x = block(x)
+
+        # step 4
+        x = x.permute(0, 3, 1, 2).contiguous()  # (B, C, H, W)
+
+        return {self._out_features[0]: x}   
+
 
     def output_shape(self) -> dict[str, ShapeSpec]:
         return {
@@ -470,8 +571,32 @@ class SimpleFeaturePyramid(nn.Module):
         # 4. Handle top_block if present for additional pyramid levels
         # 5. Return dictionary mapping feature names to tensors
         # This creates the multi-scale features needed for detection
-        raise NotImplementedError("SimpleFeaturePyramid.forward() not implemented")
+        # raise NotImplementedError("SimpleFeaturePyramid.forward() not implemented")
         # ============================================================
+
+        ## ========= My Answer =============
+        # step 1
+        features = self.net(x)
+        x = features[self.in_feature]
+        outs = []
+
+        # step 2
+        for stage in self.stages:
+            x = stage(x)
+            outs.append(x)  
+
+        # step 3
+        if self.top_block is not None:
+            top_features = self.top_block(outs[-1])
+            outs.extend(top_features)
+            
+        # step 4
+        out_dict = {}
+        for idx, feat in enumerate(outs):
+            level = int(math.log2(self._out_feature_strides[self._out_features[idx]]))
+            out_dict[f"p{level}"] = feat
+
+        return out_dict
 
 
 class LastLevelMaxPool(nn.Module):

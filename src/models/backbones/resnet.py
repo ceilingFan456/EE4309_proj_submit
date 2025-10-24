@@ -64,8 +64,35 @@ class Bottleneck(nn.Module):
         # 4. Add skip connection (identity or downsample if needed)
         # 5. Apply final ReLU activation
         # Remember to handle the downsample path when stride > 1
-        raise NotImplementedError("Bottleneck.forward() not implemented")
+        # raise NotImplementedError("Bottleneck.forward() not implemented")
         # =============================================================
+
+        # ============ my answer ============
+        # step 1
+        identity = x
+        out = self.conv1(x) ## 1x1 conv
+        out = self.bn1(out)
+        out = self.relu(out)
+
+        # step 2
+        out = self.conv2(out) ## 3x3 conv
+        out = self.bn2(out)
+        out = self.relu(out)
+
+        # step 3
+        out = self.conv3(out) ## 1x1 conv
+        out = self.bn3(out)
+
+        # step 4
+        ds = getattr(self, "downsample", None)
+        if ds is not None:
+            identity = ds(x)
+        out += identity
+
+        # step 5
+        out = self.relu(out)
+        return out
+        # ===================================
 
 
 def _make_block(inplanes: int, planes: int, blocks: int, stride: int = 1) -> nn.Sequential:
@@ -115,8 +142,30 @@ class ResNet(nn.Module):
         # 3. Apply global average pooling and flatten
         # 4. Apply final fully connected layer
         # This should match the torchvision ResNet-50 structure
-        raise NotImplementedError("ResNet.forward() not implemented")
+        # raise NotImplementedError("ResNet.forward() not implemented")
         # ========================================================
+
+        # ============ my answer ============
+        # step 1
+        x = self.conv1(x)
+        x = self.bn1(x)
+        x = self.relu(x)
+        x = self.maxpool(x)
+
+        # step 2
+        x = self.layer1(x)
+        x = self.layer2(x)
+        x = self.layer3(x)
+        x = self.layer4(x)
+
+        # step 3
+        x = self.avgpool(x)
+        x = torch.flatten(x, 1)
+
+        # step 4
+        x = self.fc(x)
+        return x
+        # ===================================
 
 
 class BackboneWithFPN(nn.Module):
@@ -146,8 +195,19 @@ class BackboneWithFPN(nn.Module):
         # 2. Pass features through FPN (self.fpn) to create feature pyramid
         # 3. Return the FPN output (OrderedDict of multi-scale features)
         # This creates the feature pyramid needed for multi-scale detection
-        raise NotImplementedError("BackboneWithFPN.forward() not implemented")
+        # raise NotImplementedError("BackboneWithFPN.forward() not implemented")
         # =================================================================
+
+        # ============ my answer ============
+        # step 1
+        features = self.body(x)
+
+        # step 2
+        fpn_features = self.fpn(features)
+
+        # step 3
+        return fpn_features
+        # ===================================
 
 
 @dataclass
@@ -200,8 +260,34 @@ def build_resnet50_fpn_backbone(config: Optional[ResNetBackboneConfig] = None) -
     #    (hint: use backbone.fc.in_features to determine channel progression)
     # 4. Create and return BackboneWithFPN with all components
     # This integrates ResNet feature extraction with FPN multi-scale features
-    raise NotImplementedError("build_resnet50_fpn_backbone() not implemented")
+    # raise NotImplementedError("build_resnet50_fpn_backbone() not implemented")
     # ===================================================================
+
+    # ============ my answer ============
+    # step 1
+    config = config or ResNetBackboneConfig()
+    backbone = ResNet()
+    _load_pretrained_weights(backbone, config)
+    _freeze_backbone_layers(backbone, config.trainable_layers)
+
+    # step 2
+    return_layers = {
+        "layer1": "0",
+        "layer2": "1",
+        "layer3": "2",
+        "layer4": "3",
+    }
+    # step 3
+    in_channels_list = [256, 512, 1024, 2048]  # ResNet-50 layer output channels
+
+    # step 4
+    return BackboneWithFPN(
+        backbone=backbone,
+        return_layers=return_layers,
+        in_channels_list=in_channels_list,
+        out_channels=config.out_channels,
+    )
+    # ===================================
 
 
 RESNET_FPN_FEATMAP_NAMES = ("0", "1", "2", "3")
