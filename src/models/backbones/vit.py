@@ -88,7 +88,7 @@ class PatchEmbed(nn.Module):
         x = self.proj(x)
 
         # step 2
-        x = x.flatten(2).transpose(1, 2) # (B, C, H, W) -> (B, H*W, C)
+        x = x.permute(0, 2, 3, 1).contiguous() # (B, C, H, W) -> (B, H, W, C)
         
         return x
 
@@ -167,32 +167,12 @@ class Attention(nn.Module):
         # 5. Apply softmax to get attention weights
         # 6. Apply attention to values: Attention @ V
         # 7. Reshape and apply output projection
-        # raise NotImplementedError("Attention.forward() not implemented")
+        raise NotImplementedError("Attention.forward() not implemented")
         # ==========================================================
 
         ## ======== My Answer =============
-        # step 1
-        B, H, W, C = x.shape
-        N = H * W
 
-        # step 2
-        qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, C // self.num_heads).permute(2, 0, 3, 1, 4)
-        q, k, v = qkv[0], qkv[1], qkv[2]  # each has shape (B, num_heads, N, head_dim)
 
-        # step 3
-        attn = (q @ k.transpose(-2, -1)) * self.scale  # (B, num_heads, N, N)
-
-        # step 4
-        attn = add_decomposed_rel_pos(attn, q, self.rel_pos_h, self.rel_pos_w, (H, W), (H, W))
-
-        # step 5 
-        attn = attn.softmax(dim=-1)
-
-        # step 6, 7
-        out = (attn @ v).transpose(1, 2).reshape(B, H, W, C)
-        out = self.proj(out)
-
-        return out
 
 
 def window_partition(x: torch.Tensor, window_size: int) -> Tuple[torch.Tensor, Tuple[int, int]]:
@@ -310,11 +290,11 @@ def get_abs_pos(abs_pos: torch.Tensor, hw: Tuple[int, int], has_cls_token: bool 
     ## ========= My Answer =============
     # step 1
     H, W = hw
-    C = abs_pos.shape[1]
+    # print(f"abs_pos shape before processing: {abs_pos.shape}")  # Debugging line
 
     # step 2
     if has_cls_token:
-        abs_pos = abs_pos[1:, :]
+        abs_pos = abs_pos[:, 1:, :] # remove cls token
 
     # step 3
     orig_H = int(abs_pos.shape[1] ** 0.5)
@@ -322,10 +302,13 @@ def get_abs_pos(abs_pos: torch.Tensor, hw: Tuple[int, int], has_cls_token: bool 
 
     # step 4
     if orig_H != H or orig_W != W:
-        abs_pos = F.interpolate(abs_pos.unsqueeze(0), size=(H, W), mode="bilinear", align_corners=False).squeeze(0)
+        pos_grid = abs_pos.transpose(1, 2).reshape(1, -1, orig_H, orig_W)  # (1, C, H0, W0)
+        pos_grid = F.interpolate(pos_grid, size=(H, W), mode="bilinear", align_corners=False) ## (1, C, H, W)
+        pos_grid = pos_grid.reshape(1, -1, H*W).transpose(1, 2)  # (1, H*W, C)
+        abs_pos = pos_grid
 
     # step 5
-    return abs_pos.unsqueeze(0)
+    return abs_pos.reshape(1, H, W, -1)  # (1, H, W, C)
 
 class ViT(nn.Module):
     """Vision Transformer backbone used in ViTDet."""
@@ -417,14 +400,19 @@ class ViT(nn.Module):
 
         ## ========= My Answer =============
         # step 1
-        x = self.patch_embed(x)  # (B, N, C)
-        B, N, C = x.shape
-        H = W = int(N**0.5)
+        print("Input x shape:", x.shape)  # Debugging line
+        x = self.patch_embed(x)
+        B, H, W, C = x.shape
 
         # step 2
-        pos_embed = get_abs_pos(self.pos_embed, (H, W), has_cls_token=False)
-        x = x + pos_embed  # (B, N, C)  
-        x = x.view(B, H, W, C)
+        print(f"self.pos_embed shape: {self.pos_embed.shape}")  # Debugging line
+        pos_embed = get_abs_pos(self.pos_embed, (H, W), has_cls_token=False) ## since pos_embed has no cls token
+
+        print("pos_embed shape:", pos_embed.shape)  # Debugging line
+        print("x shape:", x.shape)  # Debugging line
+
+        x = x + pos_embed  
+        # x = x.view(B, H, W, C)
 
         # step 3
         for block in self.blocks:
@@ -589,7 +577,7 @@ class SimpleFeaturePyramid(nn.Module):
         if self.top_block is not None:
             top_features = self.top_block(outs[-1])
             outs.extend(top_features)
-            
+
         # step 4
         out_dict = {}
         for idx, feat in enumerate(outs):

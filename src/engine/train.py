@@ -192,15 +192,6 @@ def main():
                             "labels": o["labels"].detach().cpu(),
                         })
 
-                    ## do the same for taergets
-                    # gts = []
-                    # for t in targets:
-                    #     gts.append({
-                    #         "boxes":  t["boxes"].detach().cpu(),
-                    #         "labels": t["labels"].detach().cpu(),
-                    #     })
-
-                    # metric.update(preds, gts)
                     metric.update(preds, targets)
 
             # step 4
